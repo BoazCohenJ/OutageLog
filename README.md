@@ -33,6 +33,16 @@ OutageLog is a small tray app that checks your connection every 2 seconds, logs 
 
 ## Install
 
+With [winget](https://learn.microsoft.com/windows/package-manager/winget/):
+
+```
+winget install BoazCohenJ.OutageLog
+```
+
+Then open a new terminal and run `OutageLog` once. From then on it starts with Windows.
+
+Or download it yourself:
+
 1. Download [`OutageLog.exe`](https://github.com/BoazCohenJ/OutageLog/releases/latest/download/OutageLog.exe) from the [latest release](https://github.com/BoazCohenJ/OutageLog/releases/latest).
 2. Put it somewhere permanent (for example `%LOCALAPPDATA%\OutageLog\`) and run it. It starts with Windows from then on, since a log only helps if it's running when the internet drops. You can turn that off in the tray menu.
 3. When you want to show someone, right-click the tray icon → **Make a report**.
