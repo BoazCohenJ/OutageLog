@@ -23,14 +23,16 @@ internal sealed class Prober
         "www.microsoft.com", "www.google.com", "www.cloudflare.com", "www.wikipedia.org", "www.amazon.com",
     };
 
-    private static readonly TimeSpan GatewayRefresh = TimeSpan.FromSeconds(15);
+    // Windows tells us when an address changes, so this only catches the rest. Listing the network adapters is by far
+    // the most work in a round, so do it often only while the router doesn't answer.
+    private static readonly TimeSpan GatewayRefresh = TimeSpan.FromSeconds(60), GatewayRefreshSilent = TimeSpan.FromSeconds(15);
 
     private readonly string[] _targets;
     private readonly int _timeoutMs;
     private int _dnsIndex;
     private Task<(bool ok, int ms)> _dnsInFlight;
     private string _gateway;
-    private bool _link;
+    private bool _link, _gatewaySilent = true;
     private readonly Stopwatch _sinceGatewayCheck = new();
     private volatile bool _gatewayStale = true;
 
@@ -51,7 +53,7 @@ internal sealed class Prober
     {
         var now = DateTime.UtcNow;
         bool simulate = now < SimulateUntilUtc;
-        if (_gatewayStale || _sinceGatewayCheck.Elapsed > GatewayRefresh) RefreshGateway();
+        if (_gatewayStale || _sinceGatewayCheck.Elapsed > (_gatewaySilent ? GatewayRefreshSilent : GatewayRefresh)) RefreshGateway();
 
         string[] targets = simulate ? BlackholeTargets : _targets;
         Task<int?> gatewayTask = _gateway != null ? PingAsync(_gateway, tcpFallback: false) : Task.FromResult<int?>(null);
@@ -60,6 +62,7 @@ internal sealed class Prober
 
         await Task.WhenAll(targetTasks.Cast<Task>().Append(gatewayTask).Append(dnsTask)).ConfigureAwait(false);
 
+        _gatewaySilent = gatewayTask.Result == null;
         var dns = dnsTask.Result;
         var result = new ProbeResult
         {

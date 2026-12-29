@@ -157,9 +157,9 @@ internal sealed class SampleLog : IDisposable
         if (string.IsNullOrWhiteSpace(line) || line.StartsWith("time_utc") || line.StartsWith("#")) return null;
         string[] f = line.Split(',');
         if (f.Length < 8) return null;
-        if (!DateTime.TryParse(f[0], CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var time))
+        if (!TryParseTime(f[0], out var time) && !DateTime.TryParse(f[0], CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out time))
             return null;
-        if (!Enum.TryParse(f[1], out Status status)) return null;
+        if (!Statuses.TryGetValue(f[1], out var status) && !Enum.TryParse(f[1], out status)) return null;
         try
         {
             return new Sample
@@ -178,6 +178,37 @@ internal sealed class SampleLog : IDisposable
         {
             return null;
         }
+    }
+
+    // A month of checks is over a million lines, and .NET's general parsers take most of the time to read them.
+    private static readonly Dictionary<string, Status> Statuses =
+        Enum.GetValues(typeof(Status)).Cast<Status>().ToDictionary(s => s.ToString(), StringComparer.Ordinal);
+
+    /// <summary>Reads a time exactly as <see cref="Format"/> writes it: 2026-09-26T10:11:12.345Z.</summary>
+    private static bool TryParseTime(string s, out DateTime time)
+    {
+        time = default;
+        if (s.Length != 24 || s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' || s[16] != ':' || s[19] != '.' || s[23] != 'Z')
+            return false;
+        int year = Digits(s, 0, 4), month = Digits(s, 5, 2), day = Digits(s, 8, 2);
+        int hour = Digits(s, 11, 2), minute = Digits(s, 14, 2), second = Digits(s, 17, 2), ms = Digits(s, 20, 3);
+        if (year < 1 || month is < 1 or > 12 || day < 1 || day > DateTime.DaysInMonth(year, month)
+            || hour is < 0 or > 23 || minute is < 0 or > 59 || second is < 0 or > 59 || ms < 0)
+            return false;
+        time = new DateTime(year, month, day, hour, minute, second, ms, DateTimeKind.Utc);
+        return true;
+    }
+
+    /// <summary>The number at that place, or -1 if it isn't one.</summary>
+    private static int Digits(string s, int at, int count)
+    {
+        int n = 0;
+        for (int i = at; i < at + count; i++)
+        {
+            if (s[i] < '0' || s[i] > '9') return -1;
+            n = n * 10 + (s[i] - '0');
+        }
+        return n;
     }
 
     private static string Num(int? v) => v.HasValue ? v.Value.ToString(CultureInfo.InvariantCulture) : "";

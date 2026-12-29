@@ -43,6 +43,25 @@ public class SampleLogTests
     [InlineData("2026-09-26T21:04:05")] // a line cut off by a crash or power loss
     public void DamagedLinesAreSkipped(string line) => Assert.Null(SampleLog.Parse(line));
 
+    [Theory]
+    [InlineData("2026-02-28T23:59:59.999Z", true)]
+    [InlineData("2024-02-29T00:00:00.000Z", true)]
+    [InlineData("2026-02-29T00:00:00.000Z", false)] // no such day
+    [InlineData("2026-13-01T00:00:00.000Z", false)]
+    [InlineData("2026-01-01T24:00:01.000Z", false)]
+    [InlineData("2026-01-01T1a:00:00.000Z", false)]
+    [InlineData("2026-01-01 10:20:30", true)] // edited by hand or by a spreadsheet
+    [InlineData("2026-01-01T12:20:30+02:00", true)]
+    public void TimesParseLikeDotNet(string time, bool valid)
+    {
+        var s = SampleLog.Parse(time + ",Up,1,2,1,14,0,11|12|13");
+        Assert.Equal(valid, s != null);
+        if (!valid) return;
+        Assert.Equal(DateTime.Parse(time, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal), s.Time);
+        Assert.Equal(DateTimeKind.Utc, s.Time.Kind);
+    }
+
     [Fact]
     public void AppendThenReadBack()
     {
