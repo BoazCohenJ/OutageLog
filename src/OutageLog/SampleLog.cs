@@ -49,6 +49,7 @@ internal sealed class SampleLog : IDisposable
         }
         catch (UnauthorizedAccessException)
         {
+            _writer?.Dispose();
             _writer = null;
         }
     }
@@ -79,7 +80,7 @@ internal sealed class SampleLog : IDisposable
                 var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 reader = new StreamReader(stream, Encoding.UTF8);
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 continue; // Skip a file that can't be opened rather than failing the whole report.
             }
@@ -124,6 +125,10 @@ internal sealed class SampleLog : IDisposable
                 catch (IOException)
                 {
                     // In use; try again next time.
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    // Read-only file: leave it.
                 }
             }
         }

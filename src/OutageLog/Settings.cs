@@ -27,7 +27,7 @@ internal sealed class Settings
     public bool FirstRun = true;
     public string[] Targets = Prober.DefaultTargets;
 
-    public TrackerOptions TrackerOptions => new() { Interval = TimeSpan.FromSeconds(IntervalSeconds) };
+    public TrackerOptions TrackerOptions => TrackerOptions.For(TimeSpan.FromSeconds(IntervalSeconds));
 
     public static Settings Load()
     {
@@ -36,7 +36,7 @@ internal sealed class Settings
         {
             if (!File.Exists(FilePath)) return s;
             s.FirstRun = false;
-            foreach (string raw in File.ReadAllLines(FilePath))
+            foreach (string raw in ReadLines(FilePath))
             {
                 string line = raw.Trim();
                 if (line.Length == 0 || line.StartsWith("#")) continue;
@@ -71,7 +71,26 @@ internal sealed class Settings
         {
             // Fall back to defaults.
         }
+        catch (UnauthorizedAccessException)
+        {
+        }
         return s;
+    }
+
+    /// <summary>Reads the file, waiting out an editor or antivirus that has it open.</summary>
+    private static string[] ReadLines(string path)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return File.ReadAllLines(path);
+            }
+            catch (IOException) when (attempt < 10)
+            {
+                System.Threading.Thread.Sleep(50);
+            }
+        }
     }
 
     public void Save()
@@ -79,7 +98,9 @@ internal sealed class Settings
         try
         {
             Directory.CreateDirectory(AppDir);
-            File.WriteAllLines(FilePath, new List<string>
+            // Replace the file in one step, so a crash or power cut can't leave half of it.
+            string temp = FilePath + ".tmp";
+            File.WriteAllLines(temp, new List<string>
             {
                 "# OutageLog settings. Edit while the app is closed; the tray menu changes the rest.",
                 "# Seconds between rounds of checks.",
@@ -92,6 +113,8 @@ internal sealed class Settings
                 "# Internet servers to check (IPv4). Use servers run by different companies.",
                 "targets=" + string.Join(" ", Targets),
             });
+            if (File.Exists(FilePath)) File.Replace(temp, FilePath, null);
+            else File.Move(temp, FilePath);
             FirstRun = false;
         }
         catch (IOException)

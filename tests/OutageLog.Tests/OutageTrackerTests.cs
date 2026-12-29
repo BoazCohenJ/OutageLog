@@ -175,4 +175,60 @@ public class OutageTrackerTests
         tracker.Finish();
         Assert.Single(tracker.Outages);
     }
+
+    private static OutageTracker RunEvery(int seconds, string pattern)
+    {
+        var tracker = new OutageTracker(TrackerOptions.For(TimeSpan.FromSeconds(seconds)));
+        var t = T0;
+        foreach (var s in Pattern(pattern))
+        {
+            s.Time = t;
+            tracker.Add(s);
+            t = t.AddSeconds(seconds);
+        }
+        tracker.Finish();
+        return tracker;
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(20)]
+    [InlineData(30)]
+    [InlineData(60)]
+    public void EveryAllowedIntervalDetectsOutages(int seconds)
+    {
+        string up = new string('.', 40);
+        var tracker = RunEvery(seconds, up + "PPPPP" + up);
+        var outage = Assert.Single(tracker.Outages);
+        Assert.Equal(5 * seconds, outage.Duration.TotalSeconds);
+        Assert.True(tracker.MonitoredTime > TimeSpan.Zero);
+    }
+
+    [Fact]
+    public void SleepIsStillAGapWithLongIntervals()
+    {
+        var o = TrackerOptions.For(TimeSpan.FromSeconds(60));
+        Assert.True(o.GapThreshold < TimeSpan.FromMinutes(5));
+        Assert.Equal(TimeSpan.FromSeconds(20), TrackerOptions.For(TimeSpan.FromSeconds(2)).GapThreshold);
+    }
+
+    [Fact]
+    public void ClockSetBackDoesNotStopDetection()
+    {
+        // The clock was a year ahead until Windows synced it; every later check used to be dropped as "out of order".
+        var tracker = new OutageTracker(NoWarmup);
+        foreach (var s in Pattern("....", T0.AddYears(1))) tracker.Add(s);
+        foreach (var s in Pattern("...PPPP....")) tracker.Add(s);
+        Assert.Equal(T0.AddSeconds(6), Assert.Single(tracker.Outages).Start);
+    }
+
+    [Fact]
+    public void SmallStepsBackAreIgnored()
+    {
+        var tracker = new OutageTracker(NoWarmup);
+        foreach (var s in Pattern("......")) tracker.Add(s);
+        foreach (var s in Pattern("PPP")) tracker.Add(s); // 10 s back
+        Assert.Empty(tracker.Outages);
+        Assert.Null(tracker.Current);
+    }
 }

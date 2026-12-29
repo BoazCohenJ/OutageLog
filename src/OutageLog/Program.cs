@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using System.Threading;
 using System.Windows.Forms;
 
 namespace OutageLog;
@@ -39,28 +38,21 @@ internal static class Program
         Application.SetCompatibleTextRenderingDefault(false);
         bool startHidden = Has(args, "--tray");
 
-        using var mutex = new Mutex(true, MutexName, out bool firstInstance);
-        using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
-        if (!firstInstance)
+        using var instance = SingleInstance.Acquire(MutexName, ShowEventName);
+        if (!instance.IsFirst)
         {
             // Already running: bring up its window instead of starting a second copy.
-            if (!startHidden) showEvent.Set();
+            if (startHidden) return 0;
+            if (instance.Unreachable)
+                MessageBox.Show("OutageLog is already running as administrator. Look for its icon in the tray.",
+                    "OutageLog", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            else
+                instance.SignalShow();
             return 0;
         }
 
         var app = new TrayApp(startHidden, dataDir);
-        var listener = new Thread(() =>
-        {
-            try
-            {
-                while (showEvent.WaitOne()) app.ShowFromOtherInstance();
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-        }) { IsBackground = true };
-        listener.Start();
-
+        instance.Listen(app.ShowFromOtherInstance);
         Application.Run(app);
         return 0;
     }
@@ -100,7 +92,7 @@ internal static class Program
         if (string.IsNullOrEmpty(path))
         {
             Directory.CreateDirectory(Settings.ReportDir);
-            path = Path.Combine(Settings.ReportDir, (demo ? "demo-report-" : "outage-report-") + DateTime.Now.ToString("yyyy-MM-dd-HHmm") + ".html");
+            path = Path.Combine(Settings.ReportDir, (demo ? "demo-report-" : "outage-report-") + DateTime.Now.ToString("yyyy-MM-dd-HHmm", System.Globalization.CultureInfo.InvariantCulture) + ".html");
         }
         path = Path.GetFullPath(path);
         File.WriteAllText(path, html);

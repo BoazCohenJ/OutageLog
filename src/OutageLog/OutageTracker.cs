@@ -46,6 +46,16 @@ internal sealed class TrackerOptions
     public TimeSpan GapThreshold = TimeSpan.FromSeconds(20);
     /// <summary>Checks right after monitoring (re)starts aren't judged, so reconnecting after wake-up isn't logged as an outage.</summary>
     public TimeSpan Warmup = TimeSpan.FromSeconds(30);
+
+    /// <summary>Options for checking this often. The gap has to stay longer than the time between checks, or every
+    /// check would look like monitoring had just restarted and nothing would ever be judged.</summary>
+    public static TrackerOptions For(TimeSpan interval)
+    {
+        var o = new TrackerOptions { Interval = interval };
+        var shortest = TimeSpan.FromTicks(interval.Ticks * 2) + TimeSpan.FromSeconds(5);
+        if (o.GapThreshold < shortest) o.GapThreshold = shortest;
+        return o;
+    }
 }
 
 /// <summary>
@@ -84,8 +94,11 @@ internal sealed class OutageTracker
     {
         if (_prev != null)
         {
-            if (s.Time <= _prev.Time) return; // duplicate or out of order
-            if (s.Time - _prev.Time > _o.GapThreshold)
+            // Going far back means the PC's clock was corrected; carry on from the new time instead of ignoring every
+            // check until it has caught up. Anything less is a duplicate or out of order.
+            bool clockSetBack = _prev.Time - s.Time > _o.GapThreshold;
+            if (s.Time <= _prev.Time && !clockSetBack) return;
+            if (clockSetBack || s.Time - _prev.Time > _o.GapThreshold)
             {
                 CloseForGap();
                 _runStart = s.Time;

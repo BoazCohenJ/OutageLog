@@ -27,7 +27,7 @@ internal sealed class TrayApp : ApplicationContext, IStatusSource
     private readonly Queue<DateTime> _recentNotifications = new();
     private StatusForm _form;
     private Status? _shownStatus;
-    private bool _started;
+    private bool _started, _reporting;
 
     public TrayApp(bool startHidden, string dataDir)
     {
@@ -112,8 +112,20 @@ internal sealed class TrayApp : ApplicationContext, IStatusSource
             {
                 _log.Prune(_settings.KeepDays);
                 var history = _log.Stream(DateTime.UtcNow - LoadHistory, DateTime.UtcNow);
-                lock (_tracker)
-                    foreach (var s in history) _tracker.Add(s);
+                // A few thousand at a time: holding the lock for a whole week of checks would freeze the window.
+                var batch = new List<Sample>(5000);
+                void Replay()
+                {
+                    lock (_tracker)
+                        foreach (var s in batch) _tracker.Add(s);
+                    batch.Clear();
+                }
+                foreach (var s in history)
+                {
+                    batch.Add(s);
+                    if (batch.Count == batch.Capacity) Replay();
+                }
+                Replay();
             }
             catch (Exception)
             {
@@ -208,13 +220,31 @@ internal sealed class TrayApp : ApplicationContext, IStatusSource
             MessageBox.Show("OutageLog is still starting. Try again in a few seconds.", "OutageLog");
             return;
         }
-        _monitor.SimulateOutage(SelfTestLength);
+        // Long enough for a few rounds when checking less often than the default.
+        double seconds = Math.Max(SelfTestLength.TotalSeconds, 4 * _settings.IntervalSeconds);
+        _monitor.SimulateOutage(TimeSpan.FromSeconds(seconds));
         _tray.ShowBalloonTip(6000, "Self-test started",
-            "For 20 seconds OutageLog checks addresses that never answer, as if the internet were down. Your real connection isn't touched. The outage is marked as a self-test and left out of report totals.",
+            $"For {seconds:0} seconds OutageLog checks addresses that never answer, as if the internet were down. Your real connection isn't touched. The outage is marked as a self-test and left out of report totals.",
             ToolTipIcon.Info);
     }
 
+    /// <summary>Makes a report in the background (a month is over a million checks to read) and opens it.</summary>
     public void OpenReport(TimeSpan window)
+    {
+        if (_reporting) return;
+        _reporting = true;
+        Task.Run(() =>
+        {
+            string error = WriteReport(window);
+            _invoker.BeginInvoke(new Action(() =>
+            {
+                _reporting = false;
+                if (error != null) MessageBox.Show("Couldn't make the report: " + error, "OutageLog");
+            }));
+        });
+    }
+
+    private string WriteReport(TimeSpan window)
     {
         try
         {
@@ -230,13 +260,14 @@ internal sealed class TrayApp : ApplicationContext, IStatusSource
                 HomePage = HomePage,
             });
             Directory.CreateDirectory(Settings.ReportDir);
-            string path = Path.Combine(Settings.ReportDir, "outage-report-" + DateTime.Now.ToString("yyyy-MM-dd-HHmm") + ".html");
+            string path = Path.Combine(Settings.ReportDir, "outage-report-" + DateTime.Now.ToString("yyyy-MM-dd-HHmm", System.Globalization.CultureInfo.InvariantCulture) + ".html");
             File.WriteAllText(path, html);
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            return null;
         }
         catch (Exception ex)
         {
-            MessageBox.Show("Couldn't make the report: " + ex.Message, "OutageLog");
+            return ex.Message;
         }
     }
 

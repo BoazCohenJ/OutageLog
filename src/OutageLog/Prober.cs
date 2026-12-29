@@ -31,13 +31,14 @@ internal sealed class Prober
     private Task<(bool ok, int ms)> _dnsInFlight;
     private string _gateway;
     private bool _link;
-    private DateTime _gatewayCheckedAt = DateTime.MinValue;
+    private readonly Stopwatch _sinceGatewayCheck = new();
+    private volatile bool _gatewayStale = true;
 
     public Prober(string[] targets = null, int timeoutMs = 1500)
     {
         _targets = targets is { Length: > 0 } ? targets : DefaultTargets;
         _timeoutMs = timeoutMs;
-        NetworkChange.NetworkAddressChanged += (_, _) => _gatewayCheckedAt = DateTime.MinValue;
+        NetworkChange.NetworkAddressChanged += (_, _) => _gatewayStale = true;
     }
 
     public string[] Targets => _targets;
@@ -50,7 +51,7 @@ internal sealed class Prober
     {
         var now = DateTime.UtcNow;
         bool simulate = now < SimulateUntilUtc;
-        if (now - _gatewayCheckedAt > GatewayRefresh) RefreshGateway();
+        if (_gatewayStale || _sinceGatewayCheck.Elapsed > GatewayRefresh) RefreshGateway();
 
         string[] targets = simulate ? BlackholeTargets : _targets;
         Task<int?> gatewayTask = _gateway != null ? PingAsync(_gateway, tcpFallback: false) : Task.FromResult<int?>(null);
@@ -135,7 +136,8 @@ internal sealed class Prober
     /// <summary>Finds the router: the default gateway of the adapter Windows would use to reach the internet.</summary>
     private void RefreshGateway()
     {
-        _gatewayCheckedAt = DateTime.UtcNow;
+        _gatewayStale = false;
+        _sinceGatewayCheck.Restart();
         try
         {
             var candidates = NetworkInterface.GetAllNetworkInterfaces()

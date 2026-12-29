@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -49,7 +50,8 @@ internal sealed class ConnectionMonitor : IDisposable
     {
         while (!ct.IsCancellationRequested)
         {
-            DateTime started = DateTime.UtcNow;
+            // Not DateTime: when Windows corrects the clock backwards, that would wait until it has caught up.
+            var round = Stopwatch.StartNew();
             if (!Paused)
             {
                 try
@@ -66,7 +68,7 @@ internal sealed class ConnectionMonitor : IDisposable
                     // One bad round (a driver hiccup, say) shouldn't stop monitoring.
                 }
             }
-            TimeSpan wait = _options.Interval - (DateTime.UtcNow - started);
+            TimeSpan wait = _options.Interval - round.Elapsed;
             try
             {
                 await Task.Delay(wait > TimeSpan.Zero ? wait : TimeSpan.FromMilliseconds(200), ct).ConfigureAwait(false);
